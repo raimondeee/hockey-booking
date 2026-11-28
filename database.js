@@ -15,6 +15,8 @@ const db = new sqlite3.Database(dbPath, (err) => {
 });
 
 db.serialize(() => {
+    db.run('PRAGMA journal_mode = WAL');
+    db.run('PRAGMA busy_timeout = 5000');
     // 1. Master Sessions Table Configuration (Updated to include location tracking field)
     db.run(`CREATE TABLE IF NOT EXISTS sessions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -71,10 +73,17 @@ db.serialize(() => {
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     )`);
 
+    db.run(`CREATE TABLE IF NOT EXISTS site_settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    )`);
+
     // ==========================================
     // SAFE LIVE DATABASE MIGRATIONS
     // ==========================================
     db.run(`ALTER TABLE sessions ADD COLUMN custom_capacity INTEGER DEFAULT NULL`, (err) => {});
+    db.run(`ALTER TABLE sessions ADD COLUMN event_type TEXT DEFAULT 'large'`, (err) => {});
+    db.run(`ALTER TABLE sessions ADD COLUMN access_code TEXT DEFAULT NULL`, (err) => {});
     db.run(`ALTER TABLE bookings ADD COLUMN queue_position INTEGER DEFAULT NULL`, (err) => {});
     db.run(`ALTER TABLE bookings ADD COLUMN invitation_sent_at TEXT DEFAULT NULL`, (err) => {});
     
@@ -86,6 +95,11 @@ db.serialize(() => {
     db.run(`ALTER TABLE bookings ADD COLUMN refund_amount REAL DEFAULT NULL`, (err) => {});
     db.run(`ALTER TABLE bookings ADD COLUMN refunded_at TEXT DEFAULT NULL`, (err) => {});
     db.run(`ALTER TABLE bookings ADD COLUMN paypal_refund_id TEXT DEFAULT NULL`, (err) => {});
+    db.run(`ALTER TABLE sessions ADD COLUMN cancelled_at TEXT DEFAULT NULL`, (err) => {});
+    db.run(`ALTER TABLE sessions ADD COLUMN archived_at TEXT DEFAULT NULL`, (err) => {});
+    db.run(`ALTER TABLE bookings ADD COLUMN coupon_code TEXT DEFAULT NULL`, (err) => {});
+    db.run(`ALTER TABLE sessions ADD COLUMN event_color TEXT DEFAULT 'blue'`, (err) => {});
+    db.run(`ALTER TABLE sessions ADD COLUMN external_registration_url TEXT DEFAULT NULL`, (err) => {});
 });
 
 module.exports = db;

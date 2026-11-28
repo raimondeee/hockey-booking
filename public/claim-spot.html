@@ -21,8 +21,37 @@
         .waiver-checkbox-group { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 20px; font-size: 13px; font-weight: bold; }
         .waiver-checkbox-group input { margin-top: 3px; cursor: pointer; }
 
-        #paypal-button-wrapper { position: relative; margin-top: 15px; }
-        .paypal-disabled-overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 10; cursor: not-allowed; display: block; background: rgba(255,255,255,0.1); }
+        #paypal-button-wrapper { position: relative; margin-top: 15px; min-height: 48px; }
+        #paypal-button-wrapper.paypal-payment-locked #paypal-button-container {
+            opacity: 0.45;
+            filter: grayscale(1);
+            pointer-events: none;
+        }
+        .paypal-disabled-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 10;
+            cursor: not-allowed;
+            display: block;
+            background: rgba(255, 255, 255, 0.72);
+            border-radius: 4px;
+        }
+        .paypal-waiver-gate-notice {
+            font-size: 13px;
+            color: #64748b;
+            margin: 8px 0 0;
+            padding: 10px 12px;
+            background: #f1f5f9;
+            border: 1px dashed #cbd5e1;
+            border-radius: 6px;
+            text-align: center;
+            line-height: 1.45;
+        }
+        #paymentsPausedNotice { display: none; background: #fff3cd; border: 1px solid #ffc107; color: #856404; padding: 12px; border-radius: 6px; font-size: 13px; line-height: 1.45; margin-top: 12px; }
+        #paymentsPausedNotice a { color: #0070ba; font-weight: bold; }
         
         .status-screen { text-align: center; padding: 40px 20px; display: none; }
         .status-icon-success { font-size: 50px; color: #28a745; margin-bottom: 15px; }
@@ -32,6 +61,8 @@
     </style>
 </head>
 <body>
+
+<div id="siteNoticeBannerMount"></div>
 
 <div class="checkout-card" id="mainCheckoutPanel">
     <div class="logo-area">
@@ -86,9 +117,17 @@
             <label for="waiverCheckbox">I have read, understood, and agree to the Waiver & Release terms.</label>
         </div>
 
-        <div id="paypal-button-wrapper">
+        <p id="paypalWaiverGateNotice" class="paypal-waiver-gate-notice">Check the waiver agreement above to enable PayPal checkout.</p>
+
+        <div id="paypal-button-wrapper" style="display:none;">
             <div id="paypalDisabledOverlay" class="paypal-disabled-overlay" onclick="alert('Please accept the liability waiver terms to unlock checkout.')"></div>
             <div id="paypal-button-container"></div>
+        </div>
+
+        <div id="paymentsPausedNotice">
+            Online checkout is temporarily unavailable. Please contact
+            <a href="mailto:ben@benstadeyhockey.com?subject=Waitlist%20Spot%20Payment">Ben at ben@benstadeyhockey.com</a>
+            to arrange offline payment. Coach Ben will move you to the active roster manually once payment is received.
         </div>
     </div>
 </div>
@@ -107,12 +146,16 @@
     <a href="/calendar.html" class="btn-home">Return to Schedule</a>
 </div>
 
+<script src="/site-banner.js"></script>
+<script src="/app-dialog.js"></script>
 <script>
     const urlParams = new URLSearchParams(window.location.search);
     const bookingId = urlParams.get('booking_id');
     
     let targetRecordData = null;
     let paypalActionsInstance = null;
+    let paypalButtonsMounted = false;
+    let siteConfig = { paypal_checkout_enabled: true };
 
     const locationAddressMap = {
         "Sherwood Ice Arena": "20407 SW Borchers Dr, Sherwood, OR 97140",
@@ -126,17 +169,30 @@
             return;
         }
 
-        // Production Payment Engine Bridge: Streams Client ID parameters from the backend configuration layers securely
-        fetch('/api/config/paypal-client-id')
+        fetch('/api/config/site')
             .then(res => res.json())
-            .then(config => {
-                const script = document.createElement('script');
-                script.src = `https://www.paypal.com/sdk/js?client-id=${config.clientId}&currency=USD`;
-                script.onload = () => lookupInvitationContext(); // Proceed with lookup matching once code assets mount safely
-                document.body.appendChild(script);
+            .then(cfg => {
+                siteConfig = cfg;
+                if (window.SiteBanner) SiteBanner.load();
+                if (!cfg.paypal_checkout_enabled) {
+                    lookupInvitationContext();
+                    return;
+                }
+                return fetch('/api/config/paypal-client-id')
+                    .then(res => res.json())
+                    .then(config => {
+                        if (!config.clientId) {
+                            document.getElementById('loadingState').innerText = "Online checkout is temporarily unavailable. Please contact Ben at ben@benstadeyhockey.com.";
+                            return;
+                        }
+                        const script = document.createElement('script');
+                        script.src = `https://www.paypal.com/sdk/js?client-id=${config.clientId}&currency=USD`;
+                        script.onload = () => lookupInvitationContext();
+                        document.body.appendChild(script);
+                    });
             })
-            .catch(err => {
-                document.getElementById('loadingState').innerText = "CRITICAL ERROR: Failed to parse required environment parameters from payment engine infrastructure.";
+            .catch(() => {
+                document.getElementById('loadingState').innerText = "Unable to load site configuration. Please try again shortly.";
             });
     });
 
@@ -179,35 +235,106 @@
         document.getElementById('lblPrice').innerText = `$${targetRecordData.price.toFixed(2)}`;
 
         document.getElementById('checkoutFormContent').style.display = 'block';
-        initializePaypalButtons();
+
+        if (!siteConfig.paypal_checkout_enabled) {
+            document.getElementById('paypal-button-wrapper').style.display = 'none';
+            document.getElementById('paypalWaiverGateNotice').style.display = 'none';
+            document.getElementById('paymentsPausedNotice').style.display = 'block';
+            return;
+        }
+
+        document.getElementById('paymentsPausedNotice').style.display = 'none';
+        document.getElementById('paypal-button-wrapper').style.display = 'none';
+        document.getElementById('paypalWaiverGateNotice').style.display = 'block';
     }
 
     function togglePaypalState() {
+        if (!siteConfig.paypal_checkout_enabled) return;
         const waiverChecked = document.getElementById('waiverCheckbox').checked;
+        const wrapper = document.getElementById('paypal-button-wrapper');
+        const gateNotice = document.getElementById('paypalWaiverGateNotice');
+        const overlay = document.getElementById('paypalDisabledOverlay');
+
         if (waiverChecked) {
-            document.getElementById('paypalDisabledOverlay').style.display = 'none';
+            gateNotice.style.display = 'none';
+            wrapper.style.display = 'block';
+            wrapper.classList.remove('paypal-payment-locked');
+            if (!paypalButtonsMounted) {
+                initializePaypalButtons();
+            } else if (overlay) {
+                overlay.style.display = 'none';
+            }
             if (paypalActionsInstance) paypalActionsInstance.enable();
         } else {
-            document.getElementById('paypalDisabledOverlay').style.display = 'block';
+            gateNotice.style.display = 'block';
+            wrapper.style.display = 'none';
+            wrapper.classList.add('paypal-payment-locked');
+            if (overlay) overlay.style.display = 'block';
             if (paypalActionsInstance) paypalActionsInstance.disable();
         }
     }
 
+    function buildPaymentErrorMetadata(err) {
+        return {
+            error_string: err.toString(),
+            location: window.location.href,
+            flow: 'claim_spot',
+            session_id: targetRecordData ? targetRecordData.session_id : null,
+            session_title: targetRecordData ? targetRecordData.title : null,
+            session_start: targetRecordData ? targetRecordData.start_time : null,
+            session_location: targetRecordData ? targetRecordData.location : null,
+            session_price: targetRecordData ? targetRecordData.price : null,
+            booking_id: targetRecordData ? targetRecordData.booking_id : null,
+            player_name: targetRecordData ? targetRecordData.player_name : null,
+            parent_name: targetRecordData ? targetRecordData.parent_name : null,
+            parent_email: targetRecordData ? targetRecordData.parent_email : null
+        };
+    }
+
+    function reportPaymentError(err, eventType, message) {
+        return fetch('/api/errors/report', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                event_type: eventType,
+                message: message,
+                metadata: buildPaymentErrorMetadata(err)
+            })
+        }).catch(telemetryErr => console.warn('Log pipeline unreachable:', telemetryErr));
+    }
+
+    function requestPayPalOrder(payload) {
+        return fetch('/api/paypal/create-order', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        })
+        .then(res => res.json().then(data => ({ ok: res.ok, data })))
+        .then(({ ok, data }) => {
+            if (!ok || data.error || !data.id) {
+                throw new Error(data.error || 'Unable to start PayPal checkout.');
+            }
+            return data.id;
+        });
+    }
+
     function initializePaypalButtons() {
-        if (!window.paypal) return;
+        if (!window.paypal || paypalButtonsMounted) return;
+        paypalButtonsMounted = true;
         paypal.Buttons({
             onInit: function(data, actions) {
                 paypalActionsInstance = actions;
-                paypalActionsInstance.disable();
-            },
-            onClick: function() {
                 togglePaypalState();
             },
-            createOrder: function(data, actions) {
-                return actions.order.create({
-                    purchase_units: [{
-                        amount: { value: targetRecordData.price.toString() }
-                    }]
+            onClick: function() {
+                if (!document.getElementById('waiverCheckbox').checked) {
+                    alert('Please accept the liability waiver terms to unlock checkout.');
+                }
+            },
+            createOrder: function() {
+                return requestPayPalOrder({
+                    session_id: targetRecordData.session_id,
+                    booking_id: targetRecordData.booking_id
                 });
             },
             onApprove: function(data, actions) {
@@ -218,17 +345,12 @@
             // UPDATED ERROR INTERCEPTION HOOK FOR TELEMETRY PIPELINE:
             onError: function(err) {
                 console.error("PayPal Smart Button Exception Matrix:", err);
-                
-                // Transparently beam the failure telemetry straight to Ben's server database
-                fetch('/api/errors/report', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        event_type: 'PAYPAL_CLAIM_SPOT_BLOCK',
-                        message: `Checkout dropped for waitlisted player claiming hold spot in session "${targetRecordData ? targetRecordData.title : 'Unknown'}"`,
-                        metadata: { error_string: err.toString(), location: window.location.href }
-                    })
-                }).catch(telemetryErr => console.warn("Log pipeline unreachable:", telemetryErr));
+
+                reportPaymentError(
+                    err,
+                    'PAYPAL_CLAIM_SPOT_BLOCK',
+                    `Checkout dropped for waitlisted player claiming hold spot in session "${targetRecordData ? targetRecordData.title : 'Unknown'}"`
+                );
 
                 alert("⚠️ Registration Payment Gateway Temporarily Offline:\n\nWe encountered an issue with the payment processor engine. Coach Ben has been notified automatically. Your roster spot has not been altered—please try checking out again shortly!");
             }
